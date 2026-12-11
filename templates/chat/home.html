@@ -1,0 +1,432 @@
+
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}پیام‌رسان{% endblock %}
+
+{% block content %}
+
+<div class="messenger {% if active_conversation %}has-active{% endif %}">
+
+    <!-- Sidebar -->
+
+    <aside class="sidebar">
+
+        <header class="sidebar-header">
+
+            <h2>گفتگوها</h2>
+
+            <form method="post" action="{% url 'logout' %}">
+                {% csrf_token %}
+
+                <button class="logout-button">
+                    خروج
+                </button>
+            </form>
+
+        </header>
+
+
+        <!-- User Profile -->
+
+        <div class="profile">
+
+            {% if user.avatar %}
+
+                <img
+                    src="{{ user.avatar.url }}"
+                    alt="پروفایل"
+                >
+
+            {% else %}
+
+                <div class="avatar">
+                    {{ user.username|first|upper }}
+                </div>
+
+            {% endif %}
+
+            <div>
+
+                <strong>
+                    {{ user.display_name|default:user.username }}
+                </strong>
+
+                <small class="profile-status">
+                    @{{ user.username }}
+                </small>
+
+            </div>
+
+        </div>
+
+
+        <!-- New Private Chat -->
+
+        <details class="new-chat">
+
+            <summary>گفتگوی خصوصی +</summary>
+
+            <form
+                method="post"
+                action="{% url 'start_private_chat' %}"
+            >
+
+                {% csrf_token %}
+
+                <input
+                    type="text"
+                    name="username"
+                    placeholder="نام کاربری مخاطب"
+                    maxlength="150"
+                    autocomplete="off"
+                    dir="ltr"
+                    required
+                >
+
+                <button type="submit">
+                    شروع گفتگو
+                </button>
+
+            </form>
+
+            <small>نام کاربری شما:</small>
+
+            <div class="user-id" dir="ltr">
+                {{ user.username }}
+            </div>
+
+        </details>
+
+
+        <!-- New Group -->
+
+        <details class="new-chat">
+
+            <summary>گروه جدید +</summary>
+
+            <form
+                method="post"
+                action="{% url 'create_group' %}"
+            >
+
+                {% csrf_token %}
+
+                <input
+                    type="text"
+                    name="title"
+                    placeholder="نام گروه"
+                    maxlength="150"
+                    required
+                >
+
+                <button type="submit">
+                    ایجاد گروه
+                </button>
+
+            </form>
+
+        </details>
+
+
+        <!-- Conversation List -->
+
+        <nav class="conversation-list">
+
+            {% for conversation in conversations %}
+
+                <a
+                    href="{% url 'conversation_detail' conversation.id %}"
+                    class="conversation {% if active_conversation.id == conversation.id %}active{% endif %}"
+                >
+
+                    {% if conversation.avatar %}
+
+                        <img
+                            class="avatar"
+                            src="{{ conversation.avatar.url }}"
+                            alt=""
+                        >
+
+                    {% else %}
+
+                        <div class="avatar">
+                            {{ conversation.display_title|first|upper }}
+                        </div>
+
+                    {% endif %}
+
+                    <div class="conversation-info">
+
+                        <strong>
+                            {{ conversation.display_title }}
+                        </strong>
+
+                        <small>
+                            {{ conversation.get_type_display }}
+                        </small>
+
+                    </div>
+
+                </a>
+
+            {% empty %}
+
+                <p class="empty-list">
+                    هنوز گفتگویی وجود ندارد.
+                </p>
+
+            {% endfor %}
+
+        </nav>
+
+    </aside>
+
+
+    <!-- Chat Area -->
+
+    <main class="chat-area">
+
+        {% if messages %}
+
+            <div class="flash-messages">
+
+                {% for notice in messages %}
+
+                    <p>{{ notice }}</p>
+
+                {% endfor %}
+
+            </div>
+
+        {% endif %}
+
+
+        {% if active_conversation %}
+
+
+            <!-- Chat Header -->
+
+            <header class="chat-header">
+
+                <a
+                    href="{% url 'home' %}"
+                    class="back-button"
+                >
+                    بازگشت
+                </a>
+
+                {% if active_conversation.avatar %}
+
+                    <img
+                        class="avatar"
+                        src="{{ active_conversation.avatar.url }}"
+                        alt=""
+                    >
+
+                {% else %}
+
+                    <div class="avatar">
+                        {{ active_conversation.display_title|first|upper }}
+                    </div>
+
+                {% endif %}
+
+                <div>
+
+                    <strong>
+                        {{ active_conversation.display_title }}
+                    </strong>
+
+                    <small>
+                        {{ active_conversation.get_type_display }}
+                    </small>
+
+                    <small
+                        id="connection-status"
+                        data-state="connecting"
+                        aria-live="polite"
+                    >
+                        در حال اتصال...
+                    </small>
+
+                </div>
+
+
+                <!-- Group Members -->
+
+                {% if active_conversation.type == "group" %}
+
+                    <a
+                        class="members-button"
+                        href="{% url 'group_members' active_conversation.id %}"
+                    >
+                        اعضای گروه
+                    </a>
+
+                {% endif %}
+
+            </header>
+
+
+            <!-- Group Invitation Link -->
+
+            {% if invite_url %}
+
+                <details class="group-invite">
+
+                    <summary>
+                        لینک دعوت به گروه
+                    </summary>
+
+                    <div class="invite-content">
+
+                        <input
+                            type="text"
+                            id="invite-link"
+                            value="{{ invite_url }}"
+                            readonly
+                            dir="ltr"
+                            onclick="this.select()"
+                        >
+
+                        <button
+                            type="button"
+                            id="copy-invite"
+                        >
+                            کپی لینک
+                        </button>
+
+                    </div>
+
+                </details>
+
+            {% endif %}
+
+
+            <!-- Messages -->
+
+            <div
+                class="message-list"
+                id="message-list"
+                data-conversation-id="{{ active_conversation.id }}"
+                data-user-id="{{ user.id }}"
+            >
+
+                {% for message in history %}
+
+                    <div
+                        class="message-row {% if message.sender_id == user.id %}outgoing{% else %}incoming{% endif %}"
+                        data-message-id="{{ message.id }}"
+                        data-sequence="{{ message.sequence }}"
+                    >
+
+                        <div class="message-bubble">
+
+                            {% if message.sender_id != user.id %}
+
+                                <div class="message-sender">
+
+                                    {% if message.sender %}
+
+                                        {{ message.sender.display_name|default:message.sender.username }}
+
+                                    {% else %}
+
+                                        کاربر حذف‌شده
+
+                                    {% endif %}
+
+                                </div>
+
+                            {% endif %}
+
+                            <div
+                                class="message-body"
+                                dir="auto"
+                            >{{ message.body }}</div>
+
+                            <div class="message-time">
+                                {{ message.created_at|date:"H:i" }}
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                {% empty %}
+
+                    <div class="no-messages">
+                        هنوز پیامی ارسال نشده است.
+                    </div>
+
+                {% endfor %}
+
+            </div>
+
+
+            <!-- Message Composer -->
+
+            {% if can_send %}
+
+                <form
+                    method="post"
+                    class="composer"
+                    id="composer"
+                    action="{% url 'send_message' active_conversation.id %}"
+                >
+
+                    {% csrf_token %}
+
+                    <textarea
+                        name="body"
+                        id="message-input"
+                        placeholder="پیام خود را بنویسید..."
+                        rows="1"
+                        maxlength="8000"
+                        required
+                        dir="auto"
+                    ></textarea>
+
+                    <button type="submit">
+                        ارسال
+                    </button>
+
+                </form>
+
+            {% else %}
+
+                <div class="channel-notice">
+                    فقط مدیران کانال امکان ارسال پیام دارند.
+                </div>
+
+            {% endif %}
+
+
+        {% else %}
+
+
+            <!-- Empty State -->
+
+            <div class="empty-state">
+
+                <div class="logo">M.</div>
+
+                <h2>پیام‌رسان</h2>
+
+                <p>
+                    برای شروع یک گفتگو انتخاب کنید.
+                </p>
+
+            </div>
+
+
+        {% endif %}
+
+    </main>
+
+</div>
+
+<script src="{% static 'js/websocket.js' %}" defer></script>
+
+{% endblock %}

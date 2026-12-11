@@ -1,0 +1,147 @@
+
+{% extends "base.html" %}
+
+{% block title %}اعضای گروه{% endblock %}
+
+{% block content %}
+
+<main class="members-page">
+
+    <header class="members-header">
+
+        <a href="{% url 'conversation_detail' conversation.id %}">
+            بازگشت
+        </a>
+
+        <h2>{{ conversation.title }}</h2>
+
+        <p>{{ member_count }} عضو</p>
+
+    </header>
+
+    {% if messages %}
+
+        <div class="flash-messages">
+
+            {% for notice in messages %}
+                <p>{{ notice }}</p>
+            {% endfor %}
+
+        </div>
+
+    {% endif %}
+
+    <section class="members-list">
+
+        {% for member in members %}
+
+            <article class="member-item">
+
+                {% if member.user.avatar %}
+
+                    <img
+                        class="avatar"
+                        src="{{ member.user.avatar.url }}"
+                        alt="پروفایل"
+                    >
+
+                {% else %}
+
+                    <div class="avatar">
+                        {{ member.user.username|first|upper }}
+                    </div>
+
+                {% endif %}
+
+                <div class="member-info">
+
+                    <strong>
+                        {{ member.user.display_name|default:member.user.username }}
+                    </strong>
+
+                    <small>
+                        {{ member.get_role_display }}
+
+                        {% if member.user_id == user.id %}
+                            · شما
+                        {% endif %}
+                    </small>
+
+                </div>
+
+                {% if member.user_id != user.id and member.role != "owner" %}
+
+                    <div class="member-actions">
+
+                        {% if membership.role == "owner" %}
+
+                            <form
+                                method="post"
+                                action="{% url 'manage_member' conversation.id member.id %}"
+                            >
+
+                                {% csrf_token %}
+
+                                {% if member.role == "admin" %}
+
+                                    <button
+                                        name="action"
+                                        value="demote"
+                                    >
+                                        لغو مدیریت
+                                    </button>
+
+                                {% else %}
+
+                                    <button
+                                        name="action"
+                                        value="promote"
+                                    >
+                                        تعیین مدیر
+                                    </button>
+
+                                {% endif %}
+
+                            </form>
+
+                        {% endif %}
+
+                        {% if membership.role == "owner" or membership.role == "admin" and member.role == "member" %}
+
+                            <form
+                                method="post"
+                                action="{% url 'manage_member' conversation.id member.id %}"
+                                onsubmit="return confirm('کاربر از گروه حذف شود؟')"
+                            >
+
+                                {% csrf_token %}
+
+                                <button
+                                    class="danger-button"
+                                    name="action"
+                                    value="remove"
+                                >
+                                    اخراج
+                                </button>
+
+                            </form>
+
+                        {% endif %}
+
+                    </div>
+
+                {% endif %}
+
+            </article>
+
+        {% empty %}
+
+            <p>عضوی وجود ندارد.</p>
+
+        {% endfor %}
+
+    </section>
+
+</main>
+
+{% endblock %}

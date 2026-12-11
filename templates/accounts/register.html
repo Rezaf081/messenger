@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block title %}ثبت‌نام{% endblock %}
+
+{% block content %}
+
+<main class="auth-page">
+
+    <section class="auth-box">
+
+        <div class="logo">M.</div>
+
+        <h1>ساخت حساب کاربری</h1>
+        <p>به پیام‌رسان خوش آمدید.</p>
+
+        <form method="post">
+
+            {% csrf_token %}
+
+            {{ form.as_p }}
+
+            <button type="submit">ساخت حساب</button>
+
+        </form>
+
+        <div class="auth-footer">
+            قبلاً ثبت‌نام کرده‌اید؟
+            <a href="{% url 'login' %}">ورود</a>
+        </div>
+
+    </section>
+
+</main>
+
+{% endblock %}

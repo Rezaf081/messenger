@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}عضویت در گروه{% endblock %}
+
+{% block content %}
+
+<main class="auth-page">
+
+    <section class="auth-box">
+
+        <div class="logo">M.</div>
+
+        <h1>{{ conversation.title }}</h1>
+
+        <p>شما به این گروه دعوت شده‌اید.</p>
+
+        <form method="post">
+
+            {% csrf_token %}
+
+            <button type="submit">
+                عضویت در گروه
+            </button>
+
+        </form>
+
+        <div class="auth-footer">
+
+            <a href="{% url 'home' %}">
+                انصراف
+            </a>
+
+        </div>
+
+    </section>
+
+</main>
+
+{% endblock %}

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}ورود{% endblock %}
+
+{% block content %}
+
+<main class="auth-page">
+
+    <section class="auth-box">
+
+        <div class="logo">M.</div>
+
+        <h1>ورود به پیام‌رسان</h1>
+        <p>برای ادامه وارد حساب خود شوید.</p>
+
+        <form method="post">
+
+            {% csrf_token %}
+
+            {{ form.as_p }}
+
+            {% if next %}
+                <input type="hidden"
+                       name="next"
+                       value="{{ next }}">
+            {% endif %}
+
+            <button type="submit">ورود</button>
+
+        </form>
+
+        <div class="auth-footer">
+            حساب کاربری ندارید؟
+            <a href="{% url 'register' %}">ثبت‌نام</a>
+        </div>
+
+    </section>
+
+</main>
+
+{% endblock %}
