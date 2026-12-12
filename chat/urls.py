@@ -1,16 +1,12 @@
-
 from django.urls import path
 
 from . import views
 from . import group_views
+from . import sync_views
 
 
 urlpatterns = [
-    path(
-        "",
-        views.home_view,
-        name="home"
-    ),
+    path("", views.home_view, name="home"),
 
     path(
         "conversation/new/",
@@ -28,6 +24,12 @@ urlpatterns = [
         "conversation/<uuid:conversation_id>/send/",
         views.send_message,
         name="send_message"
+    ),
+
+    path(
+        "conversation/<uuid:conversation_id>/sync/",
+        sync_views.sync_messages,
+        name="sync_messages"
     ),
 
     path(

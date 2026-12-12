@@ -10,13 +10,29 @@ if (messageList) {
     const conversationId = messageList.dataset.conversationId;
     const currentUserId = messageList.dataset.userId;
 
-    const protocol = window.location.protocol === "https:"
-        ? "wss:"
-        : "ws:";
-
-    const socket = new WebSocket(
-        `${protocol}//${window.location.host}/ws/chat/${conversationId}/`
+    const sendButton = composer?.querySelector(
+        'button[type="submit"]'
     );
+
+    const storageKey = `pending:${currentUserId}:${conversationId}`;
+
+    let socket = null;
+    let reconnectTimer = null;
+    let ackTimer = null;
+    let reconnectDelay = 1000;
+    let ready = false;
+    let stopped = false;
+    let syncPromise = null;
+    let sentId = null;
+    let pending = null;
+
+    try {
+        pending = JSON.parse(
+            sessionStorage.getItem(storageKey) || "null"
+        );
+    } catch {
+        pending = null;
+    }
 
     const displayedMessages = new Set(
         Array.from(
@@ -24,20 +40,16 @@ if (messageList) {
         ).map(element => element.dataset.messageId)
     );
 
-    const sendButton = composer?.querySelector(
-        'button[type="submit"]'
+    let syncCursor = Math.max(
+        0,
+        ...Array.from(
+            messageList.querySelectorAll("[data-sequence]")
+        ).map(element => Number(element.dataset.sequence))
+         .filter(Number.isFinite)
     );
 
-    let pending = null;
-    let pendingTimer = null;
 
-
-    function scrollToBottom() {
-
-        messageList.scrollTop = messageList.scrollHeight;
-
-    }
-
+    // Connection status
 
     function setStatus(text, state) {
 
@@ -49,6 +61,57 @@ if (messageList) {
     }
 
 
+    function scrollToBottom() {
+
+        messageList.scrollTop = messageList.scrollHeight;
+
+    }
+
+
+    // Pending message storage
+
+    function savePending() {
+
+        try {
+
+            if (pending) {
+
+                sessionStorage.setItem(
+                    storageKey,
+                    JSON.stringify(pending)
+                );
+
+            } else {
+
+                sessionStorage.removeItem(storageKey);
+
+            }
+
+        } catch {
+            // In-memory fallback
+        }
+
+        if (sendButton) {
+            sendButton.disabled = Boolean(pending);
+        }
+
+    }
+
+
+    function clearPending() {
+
+        clearTimeout(ackTimer);
+
+        pending = null;
+        sentId = null;
+
+        savePending();
+
+    }
+
+
+    // Render messages
+
     function appendMessage(message) {
 
         if (displayedMessages.has(message.id)) {
@@ -57,15 +120,13 @@ if (messageList) {
 
         displayedMessages.add(message.id);
 
-        const isOutgoing = (
-            message.sender_id === currentUserId
-        );
+        const outgoing = message.sender_id === currentUserId;
 
         messageList.querySelector(".no-messages")?.remove();
 
         const row = document.createElement("div");
 
-        row.className = isOutgoing
+        row.className = outgoing
             ? "message-row outgoing"
             : "message-row incoming";
 
@@ -77,7 +138,7 @@ if (messageList) {
         bubble.className = "message-bubble";
 
 
-        if (!isOutgoing) {
+        if (!outgoing) {
 
             const sender = document.createElement("div");
 
@@ -125,129 +186,354 @@ if (messageList) {
     }
 
 
-    function clearPending() {
+    function processMessage(message) {
 
-        clearTimeout(pendingTimer);
+        appendMessage(message);
 
-        pending = null;
+        if (
+            pending &&
+            message.sender_id === currentUserId &&
+            message.client_message_id === pending.id
+        ) {
 
-        if (sendButton) {
-            sendButton.disabled = false;
+            clearPending();
+
+            setStatus("متصل", "connected");
+
         }
 
     }
 
 
-    socket.onopen = function () {
+    // Recover missed messages
 
-        setStatus("متصل", "connected");
+    async function recoverMessages() {
 
-    };
+        if (syncPromise) {
+            return syncPromise;
+        }
 
+        syncPromise = (async () => {
 
-    socket.onclose = function () {
+            let hasMore = true;
 
-        if (pending) {
+            while (hasMore && !stopped) {
 
-            setStatus(
-                "وضعیت ارسال نامشخص؛ صفحه را بازخوانی کنید.",
-                "disconnected"
-            );
+                const response = await fetch(
+                    `/conversation/${conversationId}/sync/?after=${syncCursor}`,
+                    {
+                        credentials: "same-origin",
+                        cache: "no-store",
+                        signal: AbortSignal.timeout(10000)
+                    }
+                );
 
-        } else {
+                if (
+                    response.redirected ||
+                    [401, 403, 404].includes(response.status)
+                ) {
 
-            setStatus(
-                "قطع اتصال؛ ارسال از طریق HTTP",
-                "disconnected"
-            );
+                    stopped = true;
+
+                    setStatus(
+                        "دسترسی به گفتگو برقرار نیست",
+                        "disconnected"
+                    );
+
+                    socket?.close();
+
+                    return;
+
+                }
+
+                if (!response.ok) {
+                    throw new Error("Sync failed");
+                }
+
+                const data = await response.json();
+
+                for (const message of data.messages) {
+                    processMessage(message);
+                }
+
+                syncCursor = data.next_after;
+                hasMore = data.has_more;
+
+            }
+
+        })();
+
+        try {
+
+            await syncPromise;
+
+        } finally {
+
+            syncPromise = null;
 
         }
 
-    };
+    }
 
 
-    socket.onerror = function () {
+    // Send pending message
 
-        setStatus("خطای ارتباط", "disconnected");
+    function sendPending() {
 
-    };
+        if (
+            !pending ||
+            !ready ||
+            !socket ||
+            socket.readyState !== WebSocket.OPEN ||
+            sentId === pending.id
+        ) {
+            return;
+        }
+
+        try {
+
+            socket.send(JSON.stringify({
+                event: "message.send",
+                body: pending.body,
+                client_message_id: pending.id
+            }));
+
+            sentId = pending.id;
+
+            setStatus("در حال ارسال...", "connecting");
+
+            clearTimeout(ackTimer);
+
+            ackTimer = setTimeout(() => {
+
+                if (pending) {
+                    socket?.close();
+                }
+
+            }, 10000);
+
+        } catch {
+
+            socket?.close();
+
+        }
+
+    }
 
 
-    socket.onmessage = function (event) {
+    // Automatic reconnection
 
-        const data = JSON.parse(event.data);
+    function scheduleReconnect() {
 
-        switch (data.event) {
+        if (stopped) return;
 
-            case "connection.ready":
+        clearTimeout(reconnectTimer);
 
-                setStatus("متصل", "connected");
+        if (!navigator.onLine) {
 
-                break;
+            setStatus("اینترنت قطع است", "disconnected");
+
+            return;
+
+        }
+
+        setStatus(
+            "در انتظار اتصال مجدد...",
+            "connecting"
+        );
+
+        reconnectTimer = setTimeout(() => {
+
+            connect();
+
+        }, reconnectDelay);
+
+        reconnectDelay = Math.min(
+            reconnectDelay * 2,
+            30000
+        );
+
+    }
 
 
-            case "message.new":
+    function connect() {
 
-                appendMessage(data.message);
+        if (stopped || !navigator.onLine) return;
 
-                break;
+        if (
+            socket &&
+            (
+                socket.readyState === WebSocket.OPEN ||
+                socket.readyState === WebSocket.CONNECTING ||
+                socket.readyState === WebSocket.CLOSING
+            )
+        ) {
+            return;
+        }
+
+        clearTimeout(reconnectTimer);
+
+        const protocol = window.location.protocol === "https:"
+            ? "wss:"
+            : "ws:";
+
+        const ws = new WebSocket(
+            `${protocol}//${window.location.host}/ws/chat/${conversationId}/`
+        );
+
+        socket = ws;
+
+        ready = false;
+        sentId = null;
+
+        setStatus("در حال اتصال...", "connecting");
 
 
-            case "message.ack":
+        ws.onopen = () => {
 
-                appendMessage(data.message);
+            setStatus(
+                "در حال همگام‌سازی...",
+                "connecting"
+            );
 
-                if (
-                    pending &&
-                    pending.id === data.message.client_message_id
-                ) {
+        };
 
-                    if (messageInput.value === pending.original) {
-                        messageInput.value = "";
+
+        ws.onmessage = async (event) => {
+
+            let data;
+
+            try {
+                data = JSON.parse(event.data);
+            } catch {
+                return;
+            }
+
+            switch (data.event) {
+
+                case "connection.ready":
+
+                    try {
+
+                        await recoverMessages();
+
+                        if (
+                            stopped ||
+                            socket !== ws ||
+                            ws.readyState !== WebSocket.OPEN
+                        ) {
+                            return;
+                        }
+
+                        ready = true;
+                        reconnectDelay = 1000;
+
+                        setStatus("متصل", "connected");
+
+                        sendPending();
+
+                    } catch {
+
+                        ws.close();
+
+                    }
+
+                    break;
+
+
+                case "message.new":
+
+                case "message.ack":
+
+                    processMessage(data.message);
+
+                    break;
+
+
+                case "error":
+
+                    if (
+                        pending &&
+                        String(data.message).includes("دیتابیس")
+                    ) {
+
+                        ws.close();
+
+                        break;
+
+                    }
+
+                    if (pending && messageInput) {
+
+                        if (!messageInput.value.trim()) {
+                            messageInput.value = pending.body;
+                        }
+
                     }
 
                     clearPending();
 
-                    setStatus("متصل", "connected");
+                    setStatus(
+                        data.message || "خطا در ارسال",
+                        "disconnected"
+                    );
 
-                    messageInput.focus();
+                    break;
 
-                }
+            }
 
-                break;
+        };
 
 
-            case "error":
+        ws.onclose = (event) => {
 
-                clearPending();
+            if (socket !== ws) return;
 
-                setStatus(data.message, "disconnected");
+            ready = false;
+            sentId = null;
+            socket = null;
 
-                break;
+            clearTimeout(ackTimer);
 
-        }
+            if (event.code === 4403) {
 
-    };
+                stopped = true;
 
+                setStatus(
+                    "دسترسی به گفتگو لغو شده",
+                    "disconnected"
+                );
+
+                return;
+
+            }
+
+            scheduleReconnect();
+
+        };
+
+
+        ws.onerror = () => {
+
+            setStatus(
+                "خطای ارتباط",
+                "disconnected"
+            );
+
+        };
+
+    }
+
+
+    // Composer
 
     if (composer && messageInput) {
 
-        composer.addEventListener("submit", function (event) {
-
-            if (pending) {
-
-                event.preventDefault();
-                return;
-
-            }
-
-            // HTTP fallback
-
-            if (socket.readyState !== WebSocket.OPEN) {
-                return;
-            }
+        composer.addEventListener("submit", (event) => {
 
             event.preventDefault();
+
+            if (pending || stopped) return;
 
             const body = messageInput.value.trim();
 
@@ -255,57 +541,50 @@ if (messageList) {
                 return;
             }
 
-            const clientMessageId = crypto.randomUUID();
+            if (!crypto.randomUUID) {
 
-            pending = {
-                id: clientMessageId,
-                original: messageInput.value
-            };
-
-            if (sendButton) {
-                sendButton.disabled = true;
-            }
-
-            try {
-
-                socket.send(JSON.stringify({
-                    event: "message.send",
-                    body: body,
-                    client_message_id: clientMessageId
-                }));
-
-            } catch {
-
-                clearPending();
-
-                setStatus("خطا در ارسال پیام", "disconnected");
+                setStatus(
+                    "برای ارسال پیام از HTTPS یا localhost استفاده کنید.",
+                    "disconnected"
+                );
 
                 return;
 
             }
 
-            pendingTimer = setTimeout(function () {
+            pending = {
+                id: crypto.randomUUID(),
+                body: body
+            };
 
-                if (pending) {
+            savePending();
 
-                    setStatus(
-                        "پاسخ سرور دریافت نشد؛ صفحه را بازخوانی کنید.",
-                        "disconnected"
-                    );
+            messageInput.value = "";
 
-                }
+            if (ready) {
 
-            }, 10000);
+                sendPending();
+
+            } else {
+
+                setStatus(
+                    "پیام در انتظار اتصال",
+                    "connecting"
+                );
+
+                connect();
+
+            }
 
         });
 
 
-        messageInput.addEventListener("keydown", function (event) {
+        messageInput.addEventListener("keydown", (event) => {
 
             if (
-                event.key === "Enter"
-                && !event.shiftKey
-                && !event.isComposing
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.isComposing
             ) {
 
                 event.preventDefault();
@@ -321,7 +600,48 @@ if (messageList) {
     }
 
 
+    // Browser network events
+
+    window.addEventListener("online", () => {
+
+        reconnectDelay = 1000;
+
+        connect();
+
+    });
+
+
+    window.addEventListener("offline", () => {
+
+        clearTimeout(reconnectTimer);
+
+        setStatus("اینترنت قطع است", "disconnected");
+
+        socket?.close();
+
+    });
+
+
+    // Periodic synchronization
+
+    setInterval(() => {
+
+        if (ready && !stopped) {
+
+            recoverMessages().catch(() => {
+                socket?.close();
+            });
+
+        }
+
+    }, 15000);
+
+
+    savePending();
+
     scrollToBottom();
+
+    connect();
 
 }
 
